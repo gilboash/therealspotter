@@ -23,7 +23,7 @@ from dataset_paths import TrackPaths, data_root  # noqa: E402
 
 VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv"}
 TRACK_FILES = ("gate_memory.json", "gate_timing.learned.json", "gate_layout.json", "combo_pilots.json",
-               "spotter_approved.json", "race_groups.json")
+               "spotter_approved.json", "race_groups.json", "track_map.json", "track_map.sog")
 
 
 def _image(tp: TrackPaths, p: str):

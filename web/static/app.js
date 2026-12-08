@@ -2412,15 +2412,30 @@ function initLiveMap(w) {
 
 // ── the race in 3D: the track's layout (Track layout) with each gate modelled by its type and the pilots flying it,
 // where the race map has them; an overview to turn and zoom, or a camera chasing a pilot or on board ──
-// three.js (vendor/three.min.js, MIT) is loaded when the window opens: no internet needed at the field
+// three.js (vendor/three/, r180, MIT) is loaded when the window opens: no internet needed at the field; Spark
+// (vendor/spark/, MIT: Gaussian splats) only for a track map's 3D scene. Both by the import map in index.html
 let threeP = null;
-const loadThree = () => threeP || (threeP = new Promise((ok, no) => {
-  const el = document.createElement("script");
-  el.src = "vendor/three.min.js?v=r128";
-  el.onload = () => ok(window.THREE);
-  el.onerror = () => { threeP = null; no(new Error("three.js didn't load (vendor/three.min.js)")); };
-  document.head.append(el);
+const loadThree = () => threeP || (threeP = import("three").catch((e) => {
+  threeP = null; throw new Error(`three.js didn't load (vendor/three/): ${e.message}`);
 }));
+// a track map (track_map.json in the track folder: the course line and the gates in metres, beside a 3D scene of the
+// track, a .sog): the lap fraction f → a point on the course line, gate i at at[i] ↔ the line at gate i's s, linear between
+function mapPath(M, at) {
+  const R = M.route, n = at.length, S = [0];
+  for (let k = 1; k < R.length; k++) S.push(S[k - 1] + Math.hypot(R[k][0] - R[k - 1][0], R[k][1] - R[k - 1][1], R[k][2] - R[k - 1][2]));
+  const lapM = M.length || S[S.length - 1], gs = M.gates.map((g) => g.s);
+  return (f) => {
+    f = ((f % 1) + 1) % 1;
+    let i = n - 1;
+    while (i > 0 && at[i] > f) i--;
+    const a1 = i + 1 < n ? at[i + 1] : 1, s1 = i + 1 < n ? gs[i + 1] : lapM;
+    const s = (gs[i] + (s1 - gs[i]) * (f - at[i]) / Math.max(1e-9, a1 - at[i])) % lapM;
+    let lo = 0, hi = S.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (S[m] <= s) lo = m; else hi = m; }
+    const b = s > S[S.length - 1] ? 0 : hi, sa = S[lo], sb = b ? S[b] : lapM, u = Math.min(1, (s - sa) / Math.max(1e-9, sb - sa));
+    return [0, 1, 2].map((k) => R[lo][k] + (R[b][k] - R[lo][k]) * u);
+  };
+}
 const M_PER_S = 8, FLY_Y = 1.6, LANE_M = 0.6;    // a second of flight on the layout ≈ 8 m; the gates' opening at 1.6 m
 
 // a label that faces the camera, the same size on screen however far (h: a share of the view's height)
@@ -2428,6 +2443,7 @@ function textSprite(T, h = 0.045) {
   const c = document.createElement("canvas"), tex = new T.CanvasTexture(c);
   const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, sizeAttenuation: false, depthTest: false, transparent: true }));
   sp.renderOrder = 10;
+  tex.colorSpace = T.SRGBColorSpace;
   sp.set = (text, col = "#e6e9ee") => {
     if (sp.text === text + col) return;
     sp.text = text + col;
@@ -2477,6 +2493,8 @@ function initRace3D(w) {
   // the scene of one track: ground, the path, the gates; rebuilt when the track or its layout changes
   const build = (L) => {
     const { n, lap, at } = raceTrack(L);
+    const M = L.layout?.map?.gates?.length === n ? L.layout.map : null;
+    if (M) return buildMap(L, M, n, lap, at);
     let P = L.layout?.gates?.length === n ? L.layout.gates.map((q) => [q.x * M_PER_S, q.y * M_PER_S])
       : at.map((a) => [Math.cos(2 * Math.PI * a - Math.PI / 2), Math.sin(2 * Math.PI * a - Math.PI / 2)].map((v) => -v * lap * M_PER_S / (2 * Math.PI)));
     const mx = P.reduce((a, p) => a + p[0], 0) / n, mz = P.reduce((a, p) => a + p[1], 0) / n;
@@ -2485,8 +2503,8 @@ function initRace3D(w) {
     const scene = new T.Scene();
     scene.background = new T.Color(0x151a20);
     scene.fog = new T.Fog(0x151a20, ext * 2.5, ext * 6);
-    scene.add(new T.HemisphereLight(0xdfe8ff, 0x1c2a1c, 0.95));
-    const sun = new T.DirectionalLight(0xffffff, 0.55); sun.position.set(ext, ext * 2, ext * 0.6); scene.add(sun);
+    scene.add(new T.HemisphereLight(0xdfe8ff, 0x1c2a1c, 0.95 * Math.PI));        // ×π: r155+ lights, r128's look
+    const sun = new T.DirectionalLight(0xffffff, 0.55 * Math.PI); sun.position.set(ext, ext * 2, ext * 0.6); scene.add(sun);
     const ground = new T.Mesh(new T.PlaneGeometry(ext * 8, ext * 8), new T.MeshLambertMaterial({ color: 0x1d2a1f }));
     ground.rotation.x = -Math.PI / 2; scene.add(ground);
     const grid = new T.GridHelper(ext * 8, Math.round(ext * 8 / 10), 0x2a3a2c, 0x243226); grid.position.y = 0.01; scene.add(grid);
@@ -2513,6 +2531,40 @@ function initRace3D(w) {
     return { key: G?.key, scene, path, dir, ext, gates, lap, at, n, pilots: {} };
   };
 
+  // the scene on a track map: the track's 3D scene, each gate as a frame where it really is (lit on a pass), the pilots
+  // along the course line at its height
+  const buildMap = (L, M, n, lap, at) => {
+    const xs = M.route.map((q) => q[0]), zs = M.route.map((q) => q[2]);
+    const mx = (Math.min(...xs) + Math.max(...xs)) / 2, mz = (Math.min(...zs) + Math.max(...zs)) / 2;
+    const p3 = mapPath(M, at), path = (f) => { const q = p3(f); return [q[0] - mx, q[2] - mz]; };
+    const dir = (f) => { const a = path(f), b = path(f + 0.001), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
+    const ext = Math.max(20, ...M.route.map((q) => Math.hypot(q[0] - mx, q[2] - mz)));
+    const scene = new T.Scene(), world = new T.Group();
+    scene.background = new T.Color(0x151a20);
+    scene.add(new T.HemisphereLight(0xffffff, 0x445544, Math.PI));
+    world.position.set(-mx, 0, -mz); scene.add(world);
+    if (M.scene_url) import("@sparkjsdev/spark").then(({ SparkRenderer, SplatMesh, SplatFileType }) => {
+      if (G?.scene !== scene) return;
+      scene.add(new SparkRenderer({ renderer: R3 }));
+      world.add(new SplatMesh({ url: M.scene_url, fileType: SplatFileType.PCSOGSZIP }));   // the URL has no .sog
+    }).catch((e) => { hud.innerHTML = `<div class="hint err">The track map's 3D scene didn't load: ${esc(e.message)}</div>`; });
+    const line = new T.Line(new T.BufferGeometry().setAttribute("position", new T.Float32BufferAttribute(M.route.flat().concat(M.route[0]), 3)),
+      new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }));
+    world.add(line);
+    const gates = M.gates.map((g, i) => {
+      const w = g.width || 3, h = g.type === "arch" ? 3.2 : 2.55, t = 0.12, col = i === 0 ? 0xffb020 : 0xffffff;
+      const gm = new T.Group(), mat = new T.MeshLambertMaterial({ color: col, transparent: true, opacity: 0.55 });
+      const bar = (bw, bh, x, y) => { const m = new T.Mesh(new T.BoxGeometry(bw, bh, t), mat); m.position.set(x, y, 0); gm.add(m); };
+      bar(t, h, -w / 2, 0); bar(t, h, w / 2, 0); bar(w, t, 0, h / 2); bar(w, t, 0, -h / 2);
+      gm.position.set(g.centre[0], g.centre[1], g.centre[2]); gm.rotation.y = Math.atan2(g.normal[0], g.normal[2]);
+      gm.mat = mat; world.add(gm);
+      const lb = textSprite(T, 0.03); lb.set(`G${g.id}`, i === 0 ? "#ffb020" : "#9aa3ad");
+      lb.position.set(g.centre[0], g.centre[1] + h / 2 + 0.8, g.centre[2]); world.add(lb);
+      return gm;
+    });
+    return { key: G?.key, scene, path, dir, ext, gates, lap, at, n, pilots: {}, y: (f) => p3(f)[1] };
+  };
+
   // a pilot: a glowing drone, a trail of its last ~3 s and its name
   const pilotObj = (i) => {
     const col = new T.Color(PILOT_COLORS[i % 4]), g = new T.Group();
@@ -2532,7 +2584,7 @@ function initRace3D(w) {
 
   const at3 = (f, i, np) => {                         // pilot i's lane, beside the path, at flying height
     const [x, z] = G.path(f), [tx, tz] = G.dir(f), o = np > 1 ? (i - (np - 1) / 2) * LANE_M : 0;
-    return new T.Vector3(x - tz * o, FLY_Y, z + tx * o);
+    return new T.Vector3(x - tz * o, G.y ? G.y(f) : FLY_Y, z + tx * o);
   };
 
   const camOptions = (ps) => {
@@ -2588,7 +2640,7 @@ function initRace3D(w) {
       return;
     }
     R3.domElement.style.visibility = "";
-    const key = JSON.stringify([L.track, L.gates, L.legs, (L.layout?.gates || []).map((q) => [q.x, q.y, q.type])]);
+    const key = JSON.stringify([L.track, L.gates, L.legs, (L.layout?.gates || []).map((q) => [q.x, q.y, q.type]), L.layout?.map?.scene_url]);
     if (!G || G.key !== key) { G = build(L); G.key = key; st.disp = {}; look.p = null; view.dist = null; camKey = null; }
     if (R3.domElement.width !== Math.round(cw * devicePixelRatio)) R3.setSize(cw, ch, false);
     cam.aspect = cw / ch;
