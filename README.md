@@ -157,7 +157,10 @@ is remembered per mode. The address bar keeps the mode, track and video, so a li
   makes one video per pilot (`…_CH1` … `_CH4`) and analyses each. Pick the combo to race them. **↻ Re-analyse
   pilots** runs them again. Name the pilots in **Race — standings**.
 - **Race map and 🧊 Race 3D:** the pilots on the track map as the video plays. The 3D view has an overview
-  (drag to turn, scroll to zoom), chase the leader, chase a pilot, or on board.
+  (drag to turn, scroll to zoom), chase the leader, chase a pilot, or on board. With a **real track map** in the
+  track folder (`track_map.json` + a `.sog` 3D scene of the track, see `examples/fril-27-race-2/`), Race 3D shows the
+  track in 3D, each gate where it really is, and the pilots along the real course line at its height, in Race
+  and Live mode. Without one it's the estimated layout, as before.
 - **Call-outs:** "Go!", lap times, "X takes the lead", "X is now second", "X is down", "X finishes".
 
 ### Live mode
@@ -237,6 +240,7 @@ From the command line: `python online_spotter.py <combo.mp4> --combo-all --imgsz
     gate_memory.json     the learned gates the analysis uses   (v3: gate_memory.v3.json)
     gate_*.learned.json  what learning found: gates, order, timing
     gate_layout.json     the track map                         (v3: gate_layout.v3.json)
+    track_map.json/.sog  optional: the real course and gates in metres, and the track as a 3D scene (Race 3D)
     runs/                v2's analyses: <video>.race_data.json, .motion.json, …   (v3: runs_v3/)
     learn_backups/       learned tracks deleted in the app
   live_recordings/       feeds saved in Live, per new track

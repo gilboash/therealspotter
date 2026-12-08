@@ -693,9 +693,26 @@ def _layout(tp: TrackPaths, make: bool = True) -> Optional[dict]:
         return None
     mem = json.loads(tp.gate_memory.read_text(encoding="utf-8")).get("memory", []) if tp.gate_memory.exists() else []
     kind = {g["gate_id"]: g.get("gate_type", "?") for g in mem}           # the 3D view models each gate by it
-    return {**{k: d.get(k) for k in ("n_gates", "laps_used", "closure", "method", "made")},
-            "gates": [{**g, "type": kind.get(g["id"], "?")} for g in learn_layout.gates(d)],
-            "own": tp.gate_layout_own.exists()}
+    out = {**{k: d.get(k) for k in ("n_gates", "laps_used", "closure", "method", "made")},
+           "gates": [{**g, "type": kind.get(g["id"], "?")} for g in learn_layout.gates(d)],
+           "own": tp.gate_layout_own.exists()}
+    out["map"] = _track_map(tp, d.get("n_gates"))
+    return out
+
+
+def _track_map(tp: TrackPaths, n: Optional[int]) -> Optional[dict]:
+    """track_map.json in the track folder, if there: the real course line and gates in metres, and the track as a 3D scene
+    (a .sog beside it), for the 3D view (see examples/fril-27-race-2/). None when it's missing or of other gates."""
+    f = tp.dir / "track_map.json"
+    try:
+        m = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    except (OSError, ValueError) as e:
+        print(f"track map of {tp.dir.name}: {e}")
+        return None
+    if not m or len(m.get("gates", [])) != n:
+        return None
+    sog = tp.dir / m.get("scene", "")
+    return {**m, "scene_url": _img_url(str(sog)) if m.get("scene") and sog.is_file() else None}
 
 
 def _layout_after_learning(tp: TrackPaths) -> str:
